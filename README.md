@@ -34,5 +34,5 @@
 *© 2026 — Anthony P. Kuzub. MIT Licence.*
 
 <!-- wiki:smoke -->
-**Smoke test** — ❌ FAIL 2/3 since 2026-11-01 09:22 EST — [results](Documentation/%F0%9F%A7%A9Manual%20and%20Artifacts/SMOKE.md)
+**Smoke test** — ✅ PASS 3/3 since 2026-11-01 09:23 EST — [results](Documentation/%F0%9F%A7%A9Manual%20and%20Artifacts/SMOKE.md)
 <!-- /wiki:smoke -->
