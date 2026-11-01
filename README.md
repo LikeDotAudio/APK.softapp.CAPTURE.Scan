@@ -1,38 +1,33 @@
 # CAPTURE.Scan — Barcode &amp; QR Code Scanner
 
-> 📷 **Symbol Decoder &amp; Ingest Tool** — a client-side barcode, QR code, and DataMatrix scanner for APK.audio. Supports live video decode, dark-rack photo decode, and three operational modes: **Locate**, **Fill**, and **Verify**.
-
-📚 **Wiki:** [Documentation/README.md](Documentation/README.md) — [principles](Documentation/%F0%9F%8F%9BPhilosophy/PRINCIPLES.md), [architecture](Documentation/%F0%9F%A7%A9Manual%20and%20Artifacts/ARCHITECTURE.md), [delivery](Documentation/%F0%9F%8C%8DPublishing/DELIVERY.md).
+> 📷 **Symbol Decoder** — a client-side QR code, DataMatrix and Code 128 decoder for APK.audio: live camera, dark-rack flash photo, or a batch of label photos, logged and exportable as JSON.
 
 ---
 
 ## 🧩 Architectural Role
 * **Family**: CAPTURE — `PODS/POD.THIN/Softapps/CAPTURE/`
-* **Launch Pad**: group `Ingest and Capture`, sub-group `Symbol & Barcode`, stage `10` (`display.json`).
+* **Launch Pad**: group `Ingest & Capture` (`display.json`).
 * **The Application**: `display.json` declares `"app": "APK:Softapps/CAPTURE/CAPTURE.Scan/index.html"`.
-* **Processing**: Runs entirely in the client browser via native `BarcodeDetector` or WebAssembly decoder fallback. Never fetches from remote CDNs.
+* **Decoding**: the platform `BarcodeDetector` when this browser builds one for the three formats; otherwise **zxing-wasm 3.1.5** (MIT, reader build), vendored in `vendor/zxing-wasm-3.1.5/` — the `.wasm` (966,895 B, sha256 `aecc1876…3931`) is served from this folder, never from a CDN. A photo the platform reads blank gets a second look from zxing. The same engine choice as WEB.SPOG `src/platform/scan/scan-decode.ts`.
 
 ---
 
-## 🚀 Modes &amp; Capabilities
+## 🚀 Capabilities
 
-1. **Locate Mode**:
-   - Reads a barcode or QR code on a physical cable or patch point and navigates the SPOG canvas directly to that wire or device.
-2. **Fill Mode**:
-   - Reads equipment serial numbers or asset barcodes and directly populates `identity.serial` or `identity.asset_tag` properties on selected equipment cards.
-3. **Verify Mode**:
-   - Checks scanned barcodes against the open equipment netlist card, recording confirmed deployments or flagging discrepancies as field observations.
-4. **Dark-Rack Photo Upload (`PhotoDecodeFallback`)**:
-   - Supports uploading flash still photos taken in dark riser rooms or machine halls (`<input type="file" accept="image/*" capture="environment">`).
-5. **ScanGuard**:
-   - Throttles continuous camera reads on the same label to prevent burst duplicate recordings.
+1. **Live camera** — rear camera, decoded a few times a second.
+2. **Dark-Rack Photo** — `<input type="file" accept="image/*" capture="environment">`: phones open the rear camera for a flash shot.
+3. **Import Photos** — any number of label photos, decoded in turn. A photo with no symbol is logged as a miss.
+4. **ScanGuard** — per code, from the last sighting: a label held in view, or the same tag across a burst of photos, is one entry.
+5. **Export** — the decoded inventory as JSON.
+
+**Locate / Fill / Verify** against the equipment netlist are not here: they live in SPOG's **▦ SCAN** panel (seat menu), which has the netlist and the draft/edit path (ROAD-3476). This page decodes and logs only.
 
 ---
 
 ## 🏛 Philosophy
 * **Capability over browser names**: Probes runtime capabilities (`BarcodeDetector` vs. canvas WebAssembly) rather than branching on user-agent strings.
-* **Refusal over fabrication**: Only decoded labels are logged; ambiguous scans prompt for verification rather than guessing values.
-* **Every import has its export**: Scanned symbol inventories can be exported as structured JSON or Markdown reports.
+* **Refusal over fabrication**: only decoded labels are logged; a photo with no symbol is logged as a miss, never given an invented code.
+* **Every import has its export**: the decoded inventory exports as JSON.
 
 ---
 

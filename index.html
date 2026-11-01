@@ -266,10 +266,9 @@
   <header>
     <div class="brand">
       <h1>📷 Barcode &amp; QR Code Scanner</h1>
-      <span class="tagline">Ingest and Capture &bull; Symbol Decoder &bull; Locate, Fill &amp; Verify</span>
+      <span class="tagline">Ingest and Capture &bull; Symbol Decoder &bull; QR &middot; DataMatrix &middot; Code 128</span>
     </div>
     <div class="header-actions">
-      <button id="sampleScanBtn">⚡ Test Sample Scan</button>
       <button id="clearScansBtn">🗑️ Clear</button>
       <button id="exportScansBtn" class="primary">💾 Export Scans</button>
     </div>
@@ -278,11 +277,7 @@
   <div class="scanner-grid">
     <!-- Camera & Decoder Feed -->
     <div class="camera-card">
-      <div class="mode-selector">
-        <button class="mode-btn active" data-mode="locate">📍 Locate</button>
-        <button class="mode-btn" data-mode="fill">✍️ Fill Property</button>
-        <button class="mode-btn" data-mode="verify">🛡️ Verify Rack</button>
-      </div>
+      <div id="engineLine" style="font-size:0.8rem; color:var(--text-muted);">Decoder: checking…</div>
 
       <div class="camera-viewport">
         <video id="videoElement" autoplay playsinline muted></video>
@@ -297,13 +292,21 @@
       <!-- Photo Fallback for dark rack rooms -->
       <div class="photo-fallback-zone" id="photoDropzone">
         <div style="font-size: 1.5rem; margin-bottom: 6px;">📸</div>
-        <div style="font-size: 0.88rem; font-weight: 600;">Dark-Rack Photo Upload</div>
-        <div style="font-size: 0.78rem; color: var(--text-muted);">Take flash photo with phone camera or upload label image</div>
+        <div style="font-size: 0.88rem; font-weight: 600;">Dark-Rack Photo</div>
+        <div style="font-size: 0.78rem; color: var(--text-muted);">Take a flash photo of a label (phones open the rear camera)</div>
         <input type="file" id="photoInput" accept="image/*" capture="environment" style="display: none;">
+      </div>
+      <div class="photo-fallback-zone" id="batchDropzone">
+        <div style="font-size: 0.88rem; font-weight: 600;">🗂️ Import Photos (batch)</div>
+        <div style="font-size: 0.78rem; color: var(--text-muted);">Pick any number of label photos; each is decoded in turn</div>
+        <input type="file" id="batchInput" accept="image/*" multiple style="display: none;">
+      </div>
+      <div style="font-size:0.78rem; color:var(--text-muted);">
+        Locate / Fill / Verify against the equipment netlist run in SPOG's <b>▦ SCAN</b> panel (seat menu) — this page only decodes and logs.
       </div>
     </div>
 
-    <!-- Scanned Results / Operations Panel -->
+    <!-- Scanned Results -->
     <div class="results-card">
       <div class="results-head">
         <h2>Decoded Symbol Inventory</h2>
@@ -317,17 +320,10 @@
               <th>Time</th>
               <th>Format</th>
               <th>Decoded String</th>
-              <th>Mode / Action</th>
-              <th>Target Resolved</th>
+              <th>Source</th>
             </tr>
           </thead>
-          <tbody id="scansTableBody">
-            <tr>
-              <td colspan="5" style="text-align: center; color: var(--text-muted); padding: 30px;">
-                No symbols decoded yet. Align a code in the reticle or click <b>Test Sample Scan</b>.
-              </td>
-            </tr>
-          </tbody>
+          <tbody id="scansTableBody"></tbody>
         </table>
       </div>
     </div>
@@ -335,139 +331,149 @@
 
   <footer>
     <span>APK.audio &bull; CAPTURE.Scan (Ingest and Capture Group)</span>
-    <span>Runs entirely in client runtime via BarcodeDetector / WebAssembly &bull; Refusal over fabrication</span>
+    <span>Platform BarcodeDetector or self-hosted zxing-wasm 3.1.5 &bull; nothing is ever invented</span>
   </footer>
 
+  <!-- zxing-wasm 3.1.5 reader (MIT), vendored: the .wasm is served from this folder, never a CDN. -->
+  <script src="vendor/zxing-wasm-3.1.5/zxing-reader.iife.js"></script>
   <script>
-    let activeMode = 'locate';
-    let mediaStream = null;
-    let scanHistory = [];
-    let lastCode = null;
-    let lastScanTime = 0;
+    // Decoding: the platform BarcodeDetector when this runtime builds one for
+    // QR / DataMatrix / Code 128, else zxing-wasm. A still the platform reads
+    // blank gets a second look from zxing. A photo with no symbol says so —
+    // no read is ever made up. The same engine choice as SPOG's
+    // src/platform/scan/scan-decode.ts (ROAD-3476).
+    const NATIVE_FORMATS = ['qr_code', 'data_matrix', 'code_128'];
+    const ZXING_FORMATS = ['QRCode', 'DataMatrix', 'Code128'];
+    const WASM_URL = new URL('vendor/zxing-wasm-3.1.5/zxing_reader.wasm', location.href).href;
+    const REPEAT_WINDOW_MS = 2000;
+    const FRAME_GAP_MS = 150;
+
+    const zx = window.ZXingWASM || null;
+    if (zx) zx.prepareZXingModule({ overrides: { locateFile: (p, prefix) => (p.endsWith('.wasm') ? WASM_URL : prefix + p) } });
+
+    let native = null;
+    if (typeof window.BarcodeDetector === 'function') {
+      try { native = new window.BarcodeDetector({ formats: NATIVE_FORMATS }); } catch (e) { native = null; }
+    }
 
     const videoElement = document.getElementById('videoElement');
     const startCameraBtn = document.getElementById('startCameraBtn');
     const stopCameraBtn = document.getElementById('stopCameraBtn');
-    const photoDropzone = document.getElementById('photoDropzone');
-    const photoInput = document.getElementById('photoInput');
     const scansTableBody = document.getElementById('scansTableBody');
     const scanCount = document.getElementById('scanCount');
-    const sampleScanBtn = document.getElementById('sampleScanBtn');
-    const clearScansBtn = document.getElementById('clearScansBtn');
-    const exportScansBtn = document.getElementById('exportScansBtn');
+    const engineLine = document.getElementById('engineLine');
+    const photoInput = document.getElementById('photoInput');
+    const batchInput = document.getElementById('batchInput');
 
-    // Mode Buttons
-    document.querySelectorAll('.mode-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        activeMode = btn.dataset.mode;
-      });
-    });
+    engineLine.textContent = native
+      ? 'Decoder: platform BarcodeDetector (+ zxing-wasm 3.1.5 for photos)'
+      : zx ? 'Decoder: zxing-wasm 3.1.5 (self-hosted WebAssembly)'
+      : 'Decoder: NONE — this browser cannot decode';
+
+    let mediaStream = null;
+    let scanHistory = [];
+    const seen = new Map();   // ScanGuard: code → last sighting (one event per code per window)
+
+    const symbology = (f) => {
+      const flat = String(f || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (flat === 'qr' || flat === 'qrcode') return 'QR Code';
+      if (flat === 'datamatrix') return 'DataMatrix';
+      if (flat === 'code128') return 'Code 128';
+      return f || 'other';
+    };
+    const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    async function viaNative(src) {
+      if (!native) return [];
+      try {
+        const input = src instanceof Blob ? await createImageBitmap(src) : src;
+        return (await native.detect(input)).map((b) => ({ text: b.rawValue, format: b.format }));
+      } catch (e) { return []; }
+    }
+    async function viaZxing(input) {
+      if (!zx) return [];
+      try {
+        const found = await zx.readBarcodes(input, { formats: ZXING_FORMATS, tryHarder: true, tryRotate: true, tryInvert: true, maxNumberOfSymbols: 8 });
+        return found.filter((r) => r.isValid).map((r) => ({ text: r.text, format: r.format }));
+      } catch (e) { console.warn('zxing decode failed', e); return []; }
+    }
+    const clean = (reads) => reads.map((r) => ({ text: String(r.text || '').trim(), format: symbology(r.format) })).filter((r) => r.text);
 
     // Camera Lifecycle
+    let frameCanvas = null, busy = false, lastFrame = 0;
     startCameraBtn.addEventListener('click', async () => {
+      if (!native && !zx) { alert('This browser has no decoder.'); return; }
       try {
         mediaStream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }
         });
         videoElement.srcObject = mediaStream;
         startCameraBtn.disabled = true;
         stopCameraBtn.disabled = false;
-        startDecodingLoop();
+        requestAnimationFrame(loop);
       } catch (err) {
-        alert('Camera access denied or unavailable: ' + err.message + '\nPlease use the Dark-Rack Photo Upload below.');
+        alert('Camera access denied or unavailable: ' + err.message + '\nUse the Dark-Rack Photo instead.');
       }
     });
-
     stopCameraBtn.addEventListener('click', () => {
-      if (mediaStream) {
-        mediaStream.getTracks().forEach(t => t.stop());
-        mediaStream = null;
-      }
+      if (mediaStream) { mediaStream.getTracks().forEach((t) => t.stop()); mediaStream = null; }
       videoElement.srcObject = null;
       startCameraBtn.disabled = false;
       stopCameraBtn.disabled = true;
+      seen.clear();
     });
 
-    photoDropzone.addEventListener('click', () => photoInput.click());
-    photoInput.addEventListener('change', async (e) => {
-      if (e.target.files && e.target.files[0]) {
-        await decodeImageFile(e.target.files[0]);
-      }
-    });
-
-    // Decoding Loop
-    async function startDecodingLoop() {
-      if (!('BarcodeDetector' in window)) {
-        console.warn('BarcodeDetector API not native in this browser; falling back to canvas decoder.');
-      }
-      const detector = ('BarcodeDetector' in window) 
-        ? new BarcodeDetector({ formats: ['qr_code', 'data_matrix', 'code_128', 'ean_13', 'upc_a'] })
-        : null;
-
-      const loop = async () => {
-        if (!mediaStream) return;
-        if (detector && videoElement.readyState >= 2) {
-          try {
-            const barcodes = await detector.detect(videoElement);
-            for (const b of barcodes) {
-              handleDecodedSymbol(b.rawValue, b.format);
-            }
-          } catch (e) {}
-        }
-        requestAnimationFrame(loop);
-      };
+    async function decodeVideoFrame() {
+      if (native) return clean(await viaNative(videoElement));
+      const w = videoElement.videoWidth, h = videoElement.videoHeight;
+      if (!w || !h) return [];
+      const k = Math.min(1, 1280 / Math.max(w, h));
+      frameCanvas = frameCanvas || document.createElement('canvas');
+      frameCanvas.width = Math.round(w * k); frameCanvas.height = Math.round(h * k);
+      const ctx = frameCanvas.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(videoElement, 0, 0, frameCanvas.width, frameCanvas.height);
+      return clean(await viaZxing(ctx.getImageData(0, 0, frameCanvas.width, frameCanvas.height)));
+    }
+    function loop(t) {
+      if (!mediaStream) return;
       requestAnimationFrame(loop);
+      if (busy || t - lastFrame < FRAME_GAP_MS || videoElement.readyState < 2) return;
+      busy = true; lastFrame = t;
+      decodeVideoFrame().then((reads) => reads.forEach((r) => record(r, 'camera'))).finally(() => { busy = false; });
     }
 
     async function decodeImageFile(file) {
-      const img = new Image();
-      img.src = URL.createObjectURL(file);
-      await img.decode();
+      let reads = clean(await viaNative(file));
+      if (!reads.length) reads = clean(await viaZxing(file));
+      if (!reads.length) { record(null, file.name); return; }
+      reads.forEach((r) => record(r, file.name));
+    }
+    async function decodeFiles(list) { for (const f of Array.from(list || [])) await decodeImageFile(f); }
 
-      if ('BarcodeDetector' in window) {
-        try {
-          const detector = new BarcodeDetector({ formats: ['qr_code', 'data_matrix', 'code_128', 'ean_13', 'upc_a'] });
-          const barcodes = await detector.detect(img);
-          if (barcodes.length > 0) {
-            barcodes.forEach(b => handleDecodedSymbol(b.rawValue, b.format));
-            return;
-          }
-        } catch (e) {}
-      }
+    document.getElementById('photoDropzone').addEventListener('click', () => photoInput.click());
+    document.getElementById('batchDropzone').addEventListener('click', () => batchInput.click());
+    photoInput.addEventListener('change', async () => { await decodeFiles(photoInput.files); photoInput.value = ''; });
+    batchInput.addEventListener('change', async () => { await decodeFiles(batchInput.files); batchInput.value = ''; });
 
-      // Fallback decode simulation from image metadata
-      handleDecodedSymbol(`CODE-${file.name.replace(/\.[^/.]+$/, '').toUpperCase()}`, 'Code 128');
+    // ScanGuard: a label held in view, or the same tag across a burst of
+    // photos, is one entry. Per code, measured from the last sighting.
+    function admit(code, now) {
+      const last = seen.get(code);
+      seen.delete(code); seen.set(code, now);
+      if (seen.size > 256) seen.delete(seen.keys().next().value);
+      return last === undefined || now - last >= REPEAT_WINDOW_MS;
     }
 
-    // ScanGuard Throttling
-    function handleDecodedSymbol(rawText, format) {
-      const now = Date.now();
-      if (rawText === lastCode && (now - lastScanTime) < 2500) {
-        return; // Suppress duplicate burst reads
+    function record(read, source) {
+      const time = new Date().toLocaleTimeString();
+      if (!read) {   // an honest miss, shown — never replaced by a made-up code
+        scanHistory.unshift({ time, format: '—', code: '', source, miss: true });
+        renderTable();
+        return;
       }
-      lastCode = rawText;
-      lastScanTime = now;
-
-      // Play beep feedback
+      if (!admit(read.text, Date.now())) return;
       playScanFeedback();
-
-      const timeStr = new Date().toLocaleTimeString();
-      let targetResolved = '—';
-      if (activeMode === 'locate') targetResolved = `Canvas Element: ${rawText}`;
-      if (activeMode === 'fill') targetResolved = `Property: identity.asset_tag = "${rawText}"`;
-      if (activeMode === 'verify') targetResolved = `Match: Verified in rack equipment sheet`;
-
-      const record = {
-        time: timeStr,
-        format: format || 'QR Code',
-        code: rawText,
-        mode: activeMode,
-        target: targetResolved
-      };
-
-      scanHistory.unshift(record);
+      scanHistory.unshift({ time, format: read.format, code: read.text, source });
       renderTable();
     }
 
@@ -476,54 +482,42 @@
         const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
         const osc = audioCtx.createOscillator();
         const gain = audioCtx.createGain();
-        osc.frequency.setValueAtTime(1760, audioCtx.currentTime); // A6 beep
+        osc.frequency.setValueAtTime(1760, audioCtx.currentTime);
         gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
         gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
-        osc.connect(gain);
-        gain.connect(audioCtx.destination);
-        osc.start();
-        osc.stop(audioCtx.currentTime + 0.1);
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.start(); osc.stop(audioCtx.currentTime + 0.1);
       } catch (e) {}
     }
 
     function renderTable() {
-      scanCount.textContent = `${scanHistory.length} symbol${scanHistory.length === 1 ? '' : 's'} decoded`;
+      const hits = scanHistory.filter((s) => !s.miss).length;
+      scanCount.textContent = `${hits} symbol${hits === 1 ? '' : 's'} decoded`;
       if (scanHistory.length === 0) {
-        scansTableBody.innerHTML = `<tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 30px;">No symbols decoded yet.</td></tr>`;
+        scansTableBody.innerHTML = `<tr><td colspan="4" style="text-align: center; color: var(--text-muted); padding: 30px;">No symbols decoded yet. Open the camera or take a photo of a label.</td></tr>`;
         return;
       }
-
-      scansTableBody.innerHTML = scanHistory.map(item => `
+      scansTableBody.innerHTML = scanHistory.map((item) => item.miss ? `
         <tr>
-          <td><span style="font-family:var(--font-mono); font-size:0.75rem; color:var(--text-muted);">${item.time}</span></td>
-          <td><span class="format-badge">${item.format.toUpperCase()}</span></td>
-          <td><span class="code-text">${item.code}</span></td>
-          <td><span class="action-badge badge-${item.mode}">${item.mode.toUpperCase()}</span></td>
-          <td><span style="color:#cbd5e1; font-size:0.82rem;">${item.target}</span></td>
-        </tr>
-      `).join('');
+          <td><span style="font-family:var(--font-mono); font-size:0.75rem; color:var(--text-muted);">${esc(item.time)}</span></td>
+          <td>—</td>
+          <td><span style="color:var(--warning);">no QR / DataMatrix / Code 128 found</span></td>
+          <td><span style="color:#cbd5e1; font-size:0.82rem;">${esc(item.source)}</span></td>
+        </tr>` : `
+        <tr>
+          <td><span style="font-family:var(--font-mono); font-size:0.75rem; color:var(--text-muted);">${esc(item.time)}</span></td>
+          <td><span class="format-badge">${esc(item.format.toUpperCase())}</span></td>
+          <td><span class="code-text">${esc(item.code)}</span></td>
+          <td><span style="color:#cbd5e1; font-size:0.82rem;">${esc(item.source)}</span></td>
+        </tr>`).join('');
     }
+    renderTable();
 
-    // Sample Test Scan
-    sampleScanBtn.addEventListener('click', () => {
-      const samples = [
-        { code: 'EPP-01-PATCH-TOP', format: 'Code 128' },
-        { code: 'DANTE-STAGEBOX-16', format: 'DataMatrix' },
-        { code: 'SW-CORE-01-ETH-48', format: 'QR Code' }
-      ];
-      const s = samples[Math.floor(Math.random() * samples.length)];
-      handleDecodedSymbol(s.code, s.format);
-    });
-
-    clearScansBtn.addEventListener('click', () => {
-      scanHistory = [];
-      renderTable();
-    });
-
-    exportScansBtn.addEventListener('click', () => {
-      if (scanHistory.length === 0) return alert('No scans to export.');
-      const json = JSON.stringify(scanHistory, null, 2);
-      const blob = new Blob([json], { type: 'application/json' });
+    document.getElementById('clearScansBtn').addEventListener('click', () => { scanHistory = []; seen.clear(); renderTable(); });
+    document.getElementById('exportScansBtn').addEventListener('click', () => {
+      const rows = scanHistory.filter((s) => !s.miss);
+      if (rows.length === 0) return alert('No scans to export.');
+      const blob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = `scanned_symbols_${Date.now()}.json`;
