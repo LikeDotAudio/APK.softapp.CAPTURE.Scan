@@ -1,0 +1,13 @@
+{
+  "id": "CAPTURE_Scan",
+  "name": "Barcode & QR Code Scanner",
+  "icon": "📷",
+  "group": "Ingest and Capture",
+  "subGroup": "Symbol & Barcode",
+  "stage": "10",
+  "kind": "web",
+  "class": "execution",
+  "description": "Multi-format barcode, QR code & DataMatrix scanner and photo decoder with Locate, Fill & Verify modes.",
+  "app": "APK:Softapps/CAPTURE/CAPTURE.Scan/index.html",
+  "autostart": false
+}
