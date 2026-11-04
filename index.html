@@ -205,25 +205,6 @@
       font-weight: 600;
     }
 
-    table.scans-table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 0.85rem;
-    }
-
-    table.scans-table th {
-      text-align: left;
-      padding: 10px;
-      border-bottom: 2px solid var(--card-border);
-      color: var(--text-muted);
-      font-weight: 600;
-    }
-
-    table.scans-table td {
-      padding: 10px;
-      border-bottom: 1px solid #232936;
-    }
-
     .format-badge {
       background: #232936;
       color: var(--accent);
@@ -260,6 +241,10 @@
       justify-content: space-between;
     }
   </style>
+  <!-- THE ONE TABLE (FrontEnd/shared/apk-table.*, vendored; check.sh webshared) -->
+  <link rel="stylesheet" href="vendor/apk-table/apk-table.css">
+  <script src="vendor/apk-table/apk-table.js"></script>
+  <script src="js/scan-table.js"></script>
 </head>
 <body>
 
@@ -314,17 +299,7 @@
       </div>
 
       <div style="overflow-x: auto; max-height: 520px;">
-        <table class="scans-table">
-          <thead>
-            <tr>
-              <th>Time</th>
-              <th>Format</th>
-              <th>Decoded String</th>
-              <th>Source</th>
-            </tr>
-          </thead>
-          <tbody id="scansTableBody"></tbody>
-        </table>
+        <div id="scansTable" class="apk-table-host"></div>
       </div>
     </div>
   </div>
@@ -359,7 +334,7 @@
     const videoElement = document.getElementById('videoElement');
     const startCameraBtn = document.getElementById('startCameraBtn');
     const stopCameraBtn = document.getElementById('stopCameraBtn');
-    const scansTableBody = document.getElementById('scansTableBody');
+    const scans = scanTable(document.getElementById('scansTable'));
     const scanCount = document.getElementById('scanCount');
     const engineLine = document.getElementById('engineLine');
     const photoInput = document.getElementById('photoInput');
@@ -493,23 +468,7 @@
     function renderTable() {
       const hits = scanHistory.filter((s) => !s.miss).length;
       scanCount.textContent = `${hits} symbol${hits === 1 ? '' : 's'} decoded`;
-      if (scanHistory.length === 0) {
-        scansTableBody.innerHTML = `<tr><td colspan="4" style="text-align: center; color: var(--text-muted); padding: 30px;">No symbols decoded yet. Open the camera or take a photo of a label.</td></tr>`;
-        return;
-      }
-      scansTableBody.innerHTML = scanHistory.map((item) => item.miss ? `
-        <tr>
-          <td><span style="font-family:var(--font-mono); font-size:0.75rem; color:var(--text-muted);">${esc(item.time)}</span></td>
-          <td>—</td>
-          <td><span style="color:var(--warning);">no QR / DataMatrix / Code 128 found</span></td>
-          <td><span style="color:#cbd5e1; font-size:0.82rem;">${esc(item.source)}</span></td>
-        </tr>` : `
-        <tr>
-          <td><span style="font-family:var(--font-mono); font-size:0.75rem; color:var(--text-muted);">${esc(item.time)}</span></td>
-          <td><span class="format-badge">${esc(item.format.toUpperCase())}</span></td>
-          <td><span class="code-text">${esc(item.code)}</span></td>
-          <td><span style="color:#cbd5e1; font-size:0.82rem;">${esc(item.source)}</span></td>
-        </tr>`).join('');
+      scans.setRows(scanHistory);
     }
     renderTable();
 
