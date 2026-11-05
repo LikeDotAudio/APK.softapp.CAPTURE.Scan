@@ -243,6 +243,8 @@
   </style>
   <!-- THE ONE TABLE (FrontEnd/shared/apk-table.*, vendored; check.sh webshared) -->
   <link rel="stylesheet" href="vendor/apk-table/apk-table.css">
+  <script src="vendor/apk-contracts/apk-contracts.global.js"></script>
+  <script src="vendor/apk-softapp/apk-softapp.js"></script>
   <script src="vendor/apk-table/apk-table.js"></script>
   <script src="js/scan-table.js"></script>
 </head>
@@ -345,6 +347,48 @@
       : zx ? 'Decoder: zxing-wasm 3.1.5 (self-hosted WebAssembly)'
       : 'Decoder: NONE — this browser cannot decode';
 
+    const SDK = window.APKSoftapp;
+    if (SDK) SDK.describe({
+      name: 'Barcode & QR Code Scanner',
+      does: 'Decodes QR, DataMatrix and Code 128 labels from the camera or from photos and logs each one; nothing is invented, a photo with no symbol is logged as a miss.',
+      inputs: [
+        { name: 'Camera', from: 'the rear camera you allow at Open Camera', kind: 'video' },
+        { name: 'Dark-Rack Photo', from: 'one photo (phones open the rear camera)', kind: 'file' },
+        { name: 'Import Photos (batch)', from: 'any number of label photos, decoded in turn', kind: 'file' }
+      ],
+      outputs: [
+        { name: 'Decoded Symbol Inventory', to: 'the table on this page (time, symbology, code, source); one entry per code per 2 s' },
+        { name: 'Scan export', to: 'a scanned_symbols_<time>.json download (decoded rows only)', kind: 'file' },
+        { name: 'Scan beep', to: 'your speakers, on each new code', kind: 'audio' }
+      ],
+      controls: [
+        { name: 'Open Camera / Stop Camera', how: 'Click to start or release the camera' },
+        { name: 'Dark-Rack Photo', how: 'Click the tile to take or pick one photo' },
+        { name: 'Import Photos (batch)', how: 'Click the tile to pick many photos' },
+        { name: 'Clear', how: 'Click to empty the inventory' },
+        { name: 'Export Scans', how: 'Click to download the decoded rows as .json' }
+      ],
+      problems: ['permission_denied', 'device_busy', 'device_unreachable', 'unsupported_browser', 'file_unreadable', 'bad_input']
+    });
+    const noDecoder = () => SDK.problem('unsupported_browser', { subject: 'barcode decoder',
+      detail: 'no BarcodeDetector and vendor/zxing-wasm-3.1.5 did not load',
+      fix: ['Reload once (Ctrl+Shift+R); if it persists, check vendor/zxing-wasm-3.1.5/ is served beside this page.', 'Or open the scanner in Chrome or Edge, which carry a platform BarcodeDetector.'] });
+    if (SDK && !native && !zx) SDK.showProblem(noDecoder(), { into: engineLine });
+
+    /* Camera failures say what to do: allow, free the camera, or plug one in;
+       the photo tiles always work without a camera. */
+    function cameraProblem(err) {
+      const p = !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)
+        ? SDK.problem('unsupported_browser', { subject: 'camera',
+            detail: 'navigator.mediaDevices is missing: the page is not on https or localhost',
+            fix: ['Open the scanner over https:// or from localhost; browsers hide the camera on plain http.'] })
+        : SDK.explain(err, { subject: 'camera' });
+      if (p.code === 'device_busy') p.fix = ['Close any other app or tab using the camera (a call, another scanner), then Retry.'].concat(p.fix);
+      if (p.code === 'device_unreachable') p.fix = ['Plug in or enable a camera, then Retry.'].concat(p.fix);
+      p.fix = p.fix.concat(['No camera? Use the Dark-Rack Photo or Import Photos tiles instead.']);
+      return p;
+    }
+
     let mediaStream = null;
     let scanHistory = [];
     const seen = new Map();   // ScanGuard: code → last sighting (one event per code per window)
@@ -365,19 +409,19 @@
         return (await native.detect(input)).map((b) => ({ text: b.rawValue, format: b.format }));
       } catch (e) { return []; }
     }
-    async function viaZxing(input) {
+    async function viaZxing(input, onError) {
       if (!zx) return [];
       try {
         const found = await zx.readBarcodes(input, { formats: ZXING_FORMATS, tryHarder: true, tryRotate: true, tryInvert: true, maxNumberOfSymbols: 8 });
         return found.filter((r) => r.isValid).map((r) => ({ text: r.text, format: r.format }));
-      } catch (e) { console.warn('zxing decode failed', e); return []; }
+      } catch (e) { console.warn('zxing decode failed', e); if (onError) onError(e); return []; }
     }
     const clean = (reads) => reads.map((r) => ({ text: String(r.text || '').trim(), format: symbology(r.format) })).filter((r) => r.text);
 
     // Camera Lifecycle
     let frameCanvas = null, busy = false, lastFrame = 0;
     startCameraBtn.addEventListener('click', async () => {
-      if (!native && !zx) { alert('This browser has no decoder.'); return; }
+      if (!native && !zx) { if (SDK) SDK.showProblem(noDecoder()); else alert('This browser has no decoder.'); return; }
       try {
         mediaStream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }
@@ -387,7 +431,9 @@
         stopCameraBtn.disabled = false;
         requestAnimationFrame(loop);
       } catch (err) {
-        alert('Camera access denied or unavailable: ' + err.message + '\nUse the Dark-Rack Photo instead.');
+        if (mediaStream) { mediaStream.getTracks().forEach((t) => t.stop()); mediaStream = null; }
+        if (!SDK) { alert('Camera access denied or unavailable: ' + err.message + '\nUse the Dark-Rack Photo instead.'); return; }
+        SDK.showProblem(cameraProblem(err), { onRetry: () => startCameraBtn.click() });
       }
     });
     stopCameraBtn.addEventListener('click', () => {
@@ -419,8 +465,16 @@
 
     async function decodeImageFile(file) {
       let reads = clean(await viaNative(file));
-      if (!reads.length) reads = clean(await viaZxing(file));
-      if (!reads.length) { record(null, file.name); return; }
+      let failed = null;
+      if (!reads.length) reads = clean(await viaZxing(file, (e) => { failed = e; }));
+      if (!reads.length) {
+        record(null, file.name);
+        // Not a miss but a file the decoder could not open (not an image, HEIC on a desktop, moved since picked).
+        if (failed && SDK) SDK.showProblem('file_unreadable', { subject: file.name,
+          detail: (file.type || 'unknown type') + ': ' + (failed.message || failed),
+          fix: ['Pick a JPEG or PNG photo of the label (HEIC/RAW from some phones cannot be read here).'] });
+        return;
+      }
       reads.forEach((r) => record(r, file.name));
     }
     async function decodeFiles(list) { for (const f of Array.from(list || [])) await decodeImageFile(f); }
@@ -475,7 +529,11 @@
     document.getElementById('clearScansBtn').addEventListener('click', () => { scanHistory = []; seen.clear(); renderTable(); });
     document.getElementById('exportScansBtn').addEventListener('click', () => {
       const rows = scanHistory.filter((s) => !s.miss);
-      if (rows.length === 0) return alert('No scans to export.');
+      if (rows.length === 0) {
+        if (!SDK) return alert('No scans to export.');
+        return SDK.showProblem('bad_input', { subject: 'Export Scans', detail: 'the inventory has no decoded symbol yet (misses are not exported)',
+          fix: ['Open the camera or import a label photo until a code appears in the inventory, then Export.'] });
+      }
       const blob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
