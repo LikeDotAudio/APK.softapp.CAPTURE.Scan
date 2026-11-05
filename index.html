@@ -348,6 +348,7 @@
       : 'Decoder: NONE — this browser cannot decode';
 
     const SDK = window.APKSoftapp;
+    if (SDK) SDK.inheritTheme();   // framed in an OS window: wear the desk's --apk-* tokens
     if (SDK) SDK.describe({
       name: 'Barcode & QR Code Scanner',
       does: 'Decodes QR, DataMatrix and Code 128 labels from the camera or from photos and logs each one; nothing is invented, a photo with no symbol is logged as a miss.',
