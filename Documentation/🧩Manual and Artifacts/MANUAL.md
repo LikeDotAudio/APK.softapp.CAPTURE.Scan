@@ -39,7 +39,7 @@ CAUTION: **Clear** removes all entries at once. Export first.
 ## The screen
 ![Scanner after a batch of three label photos and one blank photo](../%F0%9F%93%B8Shots/scanapp.png)
 
-*Three generated Code 128 labels and one blank picture were imported.*
+*The result of an import of three generated Code 128 labels and one blank picture.*
 
 WARNING: The table of decoded symbols does not show on the page at this time. Only the count shows. The page hides the table with the class `apk-table-host`. Use **Export Scans** to read the symbols.
 
